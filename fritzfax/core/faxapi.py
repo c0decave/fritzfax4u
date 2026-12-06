@@ -69,7 +69,83 @@ class FaxStatus:
 
 def _js_string(page: str, name: str) -> str:
     m = re.search(rf'{re.escape(name)}\s*=\s*"((?:[^"\\]|\\.)*)"', page)
-    return json.loads(f'"{m.group(1)}"') if m else ""
+    if not m:
+        return ""
+    value = m.group(1)
+    try:
+        return json.loads(f'"{value}"')
+    except json.JSONDecodeError:
+        return _decode_js_string(value)
+
+
+def _decode_js_string(value: str) -> str:
+    """Decode JavaScript string escapes that JSON does not accept (e.g. ``\\x41``)."""
+    simple = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n",
+              "r": "\r", "t": "\t", "v": "\v", "0": "\0"}
+    out = []
+    i = 0
+    while i < len(value):
+        char = value[i]
+        i += 1
+        if char != "\\":
+            if ord(char) < 0x20:
+                raise ProtocolError("invalid JavaScript string in fax page")
+            out.append(char)
+            continue
+        if i == len(value):
+            raise ProtocolError("invalid JavaScript string in fax page")
+        escape = value[i]
+        i += 1
+        if escape in "01234567":
+            digits = escape
+            limit = 3 if escape in "0123" else 2
+            while len(digits) < limit and i < len(value) and value[i] in "01234567":
+                digits += value[i]
+                i += 1
+            out.append(chr(int(digits, 8)))
+        elif escape in simple:
+            out.append(simple[escape])
+        elif escape == "x":
+            digits = value[i:i + 2]
+            if len(digits) != 2 or not re.fullmatch(r"[0-9a-fA-F]{2}", digits):
+                raise ProtocolError("invalid JavaScript string in fax page")
+            out.append(chr(int(digits, 16)))
+            i += 2
+        elif escape == "u":
+            if i < len(value) and value[i] == "{":
+                end = value.find("}", i + 1)
+                digits = value[i + 1:end] if end >= 0 else ""
+                if not digits or not re.fullmatch(r"[0-9a-fA-F]+", digits):
+                    raise ProtocolError("invalid JavaScript string in fax page")
+                codepoint = int(digits, 16)
+                if codepoint > 0x10FFFF:
+                    raise ProtocolError("invalid JavaScript string in fax page")
+                out.append(chr(codepoint))
+                i = end + 1
+            else:
+                digits = value[i:i + 4]
+                if len(digits) != 4 or not re.fullmatch(r"[0-9a-fA-F]{4}", digits):
+                    raise ProtocolError("invalid JavaScript string in fax page")
+                out.append(chr(int(digits, 16)))
+                i += 4
+        elif escape in "\r\n\u2028\u2029":
+            if escape == "\r" and i < len(value) and value[i] == "\n":
+                i += 1
+        else:
+            out.append(escape)
+    combined = []
+    i = 0
+    while i < len(out):
+        high = ord(out[i])
+        if 0xD800 <= high <= 0xDBFF and i + 1 < len(out):
+            low = ord(out[i + 1])
+            if 0xDC00 <= low <= 0xDFFF:
+                combined.append(chr(0x10000 + ((high - 0xD800) << 10) + low - 0xDC00))
+                i += 2
+                continue
+        combined.append(out[i])
+        i += 1
+    return "".join(combined)
 
 
 def parse_fax_page(page: str) -> FaxInfo:
