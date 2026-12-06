@@ -96,7 +96,14 @@ def _decode_js_string(value: str) -> str:
             raise ProtocolError("invalid JavaScript string in fax page")
         escape = value[i]
         i += 1
-        if escape in simple:
+        if escape in "01234567":
+            digits = escape
+            limit = 3 if escape in "0123" else 2
+            while len(digits) < limit and i < len(value) and value[i] in "01234567":
+                digits += value[i]
+                i += 1
+            out.append(chr(int(digits, 8)))
+        elif escape in simple:
             out.append(simple[escape])
         elif escape == "x":
             digits = value[i:i + 2]
@@ -126,7 +133,19 @@ def _decode_js_string(value: str) -> str:
                 i += 1
         else:
             out.append(escape)
-    return "".join(out)
+    combined = []
+    i = 0
+    while i < len(out):
+        high = ord(out[i])
+        if 0xD800 <= high <= 0xDBFF and i + 1 < len(out):
+            low = ord(out[i + 1])
+            if 0xDC00 <= low <= 0xDFFF:
+                combined.append(chr(0x10000 + ((high - 0xD800) << 10) + low - 0xDC00))
+                i += 2
+                continue
+        combined.append(out[i])
+        i += 1
+    return "".join(combined)
 
 
 def parse_fax_page(page: str) -> FaxInfo:

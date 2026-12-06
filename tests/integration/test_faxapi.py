@@ -52,6 +52,17 @@ def test_parse_fax_page_decodes_javascript_escapes():
     assert info.send_short == "pathq"
 
 
+def test_parse_fax_page_decodes_octal_and_surrogate_escapes():
+    page = (FIXTURES / "fax_send.html").read_text().replace("TestKennung", r"\uD83D\uDE00\x41")
+    page = page.replace("TestShort", r"\101 \01 \400 \377")
+    info = faxapi.parse_fax_page(page)
+    assert info.identifier == "😀A"
+    assert info.send_short == "A \x01  0 ÿ"
+
+    page = page.replace(r"\uD83D\uDE00\x41", r"\uD83D\x41")
+    assert faxapi.parse_fax_page(page).identifier == chr(0xD83D) + "A"
+
+
 def test_parse_fax_page_not_configured():
     html = (FIXTURES / "fax_send.html").read_text().replace('var g_mode="fax_write"', 'var g_mode="fax_not_configured"')
     assert faxapi.parse_fax_page(html).configured is False
