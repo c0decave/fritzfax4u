@@ -44,6 +44,14 @@ def test_parse_fax_page_from_live_capture():
     assert info.phonebook == {}
 
 
+def test_parse_fax_page_decodes_javascript_escapes():
+    page = (FIXTURES / "fax_send.html").read_text().replace("TestKennung", r"123\x41")
+    page = page.replace("TestShort", r"path\q")
+    info = faxapi.parse_fax_page(page)
+    assert info.identifier == "123A"
+    assert info.send_short == "pathq"
+
+
 def test_parse_fax_page_not_configured():
     html = (FIXTURES / "fax_send.html").read_text().replace('var g_mode="fax_write"', 'var g_mode="fax_not_configured"')
     assert faxapi.parse_fax_page(html).configured is False
